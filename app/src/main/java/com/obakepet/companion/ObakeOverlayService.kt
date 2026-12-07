@@ -214,6 +214,12 @@ class ObakeOverlayService : Service(), SensorEventListener {
         super.onCreate()
         windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
 
+        // Always promote to foreground immediately so startForegroundService() never throws
+        // ForegroundServiceDidNotStartInTimeException on Android 12-16 if permission was revoked.
+        loadPrefs()
+        ensureNotificationChannel()
+        updateNotification(force = true)
+
         // Safety Guard: Prevent BadTokenException crash loop if overlay permission was revoked
         if (!Settings.canDrawOverlays(this)) {
             getSharedPreferences("obake_prefs", MODE_PRIVATE)
@@ -225,12 +231,8 @@ class ObakeOverlayService : Service(), SensorEventListener {
         sensorManager = getSystemService(SENSOR_SERVICE) as? SensorManager
         accelSensor = sensorManager?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
 
-        loadPrefs()
         getSharedPreferences("obake_prefs", MODE_PRIVATE)
             .edit().putBoolean("service_active", true).apply()
-
-        ensureNotificationChannel()
-        updateNotification(force = true)
         setupOverlayView()
         registerSensors()
 
@@ -260,12 +262,16 @@ class ObakeOverlayService : Service(), SensorEventListener {
                 val oldMode = movementMode
                 loadPrefs()
                 obakeView.reloadCustomSprite()
-                applyWindowLayout()
                 if (oldMode != movementMode) {
                     dockSide = 0
                     obakeView.isDockedEdge = false
                     pickNextBehavior(initial = true)
+                } else if (dockSide != 0 || behavior == Behavior.EDGE_DOCKED) {
+                    val (screenW, screenH) = getScreenBounds()
+                    posX = if (dockSide < 0) -sizePx * 0.34f else (screenW - sizePx * 0.66f)
+                    posY = posY.coerceIn(getTopSafeMargin(), computeEffectiveFloorY(screenH))
                 }
+                applyWindowLayout()
                 obakeView.requestFrame()
                 updateNotification()
                 emitState()
@@ -614,6 +620,7 @@ class ObakeOverlayService : Service(), SensorEventListener {
     @SuppressLint("ClickableViewAccessibility")
     private fun setupTouchPhysics() {
         val touchSlop = ViewConfiguration.get(this).scaledTouchSlop.toFloat().coerceAtLeast(16f)
+        var activePointerId = MotionEvent.INVALID_POINTER_ID
         var startX = 0f
         var startY = 0f
         var touchStartX = 0f
@@ -626,13 +633,20 @@ class ObakeOverlayService : Service(), SensorEventListener {
         var beganOnHead = false
         var modeLocked = 0
 
+        fun getPointerRawX(ev: MotionEvent, pointerIndex: Int): Float =
+            ev.rawX + (ev.getX(pointerIndex) - ev.getX(0))
+
+        fun getPointerRawY(ev: MotionEvent, pointerIndex: Int): Float =
+            ev.rawY + (ev.getY(pointerIndex) - ev.getY(0))
+
         obakeView.setOnTouchListener { _, event ->
             if (ghostMode) return@setOnTouchListener false
-            when (event.action) {
+            when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     if (!ObakePhysics.isRadialHit(event.x, event.y, sizePx)) {
                         return@setOnTouchListener false
                     }
+                    activePointerId = event.getPointerId(0)
                     isDragging = true
                     totalDragDist = 0f
                     modeLocked = 0
@@ -674,13 +688,18 @@ class ObakeOverlayService : Service(), SensorEventListener {
                     true
                 }
                 MotionEvent.ACTION_MOVE -> {
+                    val ptrIndex = event.findPointerIndex(activePointerId)
+                    if (ptrIndex < 0) return@setOnTouchListener true
+
+                    val ptrRawX = getPointerRawX(event, ptrIndex)
+                    val ptrRawY = getPointerRawY(event, ptrIndex)
                     val now = SystemClock.elapsedRealtime()
                     val dtSec = ((now - lastMoveTimeMs).coerceAtLeast(4L)) / 1000f
-                    val dx = event.rawX - lastMoveX
-                    val dy = event.rawY - lastMoveY
+                    val dx = ptrRawX - lastMoveX
+                    val dy = ptrRawY - lastMoveY
                     totalDragDist += abs(dx) + abs(dy)
-                    lastMoveX = event.rawX
-                    lastMoveY = event.rawY
+                    lastMoveX = ptrRawX
+                    lastMoveY = ptrRawY
                     lastMoveTimeMs = now
 
                     val instVx = (dx / dtSec).coerceIn(-2600f, 2600f)
@@ -689,8 +708,8 @@ class ObakeOverlayService : Service(), SensorEventListener {
                     velY = velY * 0.45f + instVy * 0.55f
 
                     if (modeLocked == 0 && totalDragDist >= touchSlop) {
-                        val totalDx = abs(event.rawX - touchStartX)
-                        val totalDy = abs(event.rawY - touchStartY)
+                        val totalDx = abs(ptrRawX - touchStartX)
+                        val totalDy = abs(ptrRawY - touchStartY)
                         modeLocked = if (beganOnHead && totalDy < touchSlop * 1.15f && totalDx < sizePx * 0.55f) {
                             1
                         } else {
@@ -712,8 +731,8 @@ class ObakeOverlayService : Service(), SensorEventListener {
                         obakeView.requestFrame()
                     } else if (modeLocked == 2) {
                         undockIfNeeded()
-                        posX = startX + (event.rawX - touchStartX)
-                        posY = startY + (event.rawY - touchStartY)
+                        posX = startX + (ptrRawX - touchStartX)
+                        posY = startY + (ptrRawY - touchStartY)
                         obakeView.rollDegrees = (-velX * 0.014f).coerceIn(-22f, 22f)
                         obakeView.tailLagX = (-velX / 900f).coerceIn(-1f, 1f)
                         obakeView.lookOffsetX = (velX / 900f).coerceIn(-1f, 1f)
@@ -727,7 +746,40 @@ class ObakeOverlayService : Service(), SensorEventListener {
                     }
                     true
                 }
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                MotionEvent.ACTION_POINTER_UP -> {
+                    val liftedIdx = event.actionIndex
+                    val liftedId = event.getPointerId(liftedIdx)
+                    if (liftedId == activePointerId && event.pointerCount > 1) {
+                        val newIdx = if (liftedIdx == 0) 1 else 0
+                        activePointerId = event.getPointerId(newIdx)
+                        val newRawX = getPointerRawX(event, newIdx)
+                        val newRawY = getPointerRawY(event, newIdx)
+                        startX = posX
+                        startY = posY
+                        touchStartX = newRawX
+                        touchStartY = newRawY
+                        lastMoveX = newRawX
+                        lastMoveY = newRawY
+                    }
+                    true
+                }
+                MotionEvent.ACTION_CANCEL -> {
+                    activePointerId = MotionEvent.INVALID_POINTER_ID
+                    isDragging = false
+                    velX = 0f
+                    velY = 0f
+                    targetVelX = 0f
+                    targetVelY = 0f
+                    obakeView.lookOffsetX = 0f
+                    obakeView.lookOffsetY = 0f
+                    behavior = Behavior.GENTLE_SWAY
+                    behaviorTimer = 2.0f
+                    obakeView.requestFrame()
+                    emitState()
+                    true
+                }
+                MotionEvent.ACTION_UP -> {
+                    activePointerId = MotionEvent.INVALID_POINTER_ID
                     isDragging = false
                     obakeView.lookOffsetX = 0f
                     obakeView.lookOffsetY = 0f

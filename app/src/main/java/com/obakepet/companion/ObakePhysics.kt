@@ -27,16 +27,22 @@ object ObakePhysics {
     }
 
     /**
-     * Radial hit-test inside a square overlay window of size [sizePx].
-     * Returns true only if ([x], [y]) falls within [radiusFraction] of the center.
+     * Elliptical hit-test inside a square overlay window of size [sizePx].
+     * Calibrated for the sculpted Obake silhouette (crown wisp, stubby arms, curled tail)
+     * while letting transparent corners pass touches through to underlying apps.
      */
-    fun isRadialHit(x: Float, y: Float, sizePx: Int, radiusFraction: Float = 0.44f): Boolean {
-        if (sizePx <= 0) return false
+    fun isRadialHit(
+        x: Float,
+        y: Float,
+        sizePx: Int,
+        rxFraction: Float = 0.46f,
+        ryFraction: Float = 0.49f
+    ): Boolean {
+        if (sizePx <= 0 || rxFraction <= 0f || ryFraction <= 0f) return false
         val half = sizePx * 0.5f
-        val dx = x - half
-        val dy = y - half
-        val maxR = sizePx * radiusFraction
-        return (dx * dx + dy * dy) <= (maxR * maxR)
+        val nx = (x - half) / (sizePx * rxFraction)
+        val ny = (y - half) / (sizePx * ryFraction)
+        return (nx * nx + ny * ny) <= 1.0f
     }
 
     /**

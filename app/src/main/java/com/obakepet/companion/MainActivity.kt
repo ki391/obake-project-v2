@@ -76,6 +76,7 @@ class MainActivity : AppCompatActivity() {
     private var previewSpinRemaining = 0f
     private var previewTargetScale = 1f
     private var isOrbitDragging = false
+    private var pendingAutoLaunchAfterPermission = false
     private var lastPreviewTapMs = 0L
     private var pendingPreviewTapJob: Job? = null
     private var gestureBadgeJob: Job? = null
@@ -96,6 +97,7 @@ class MainActivity : AppCompatActivity() {
         if (savedInstanceState != null) {
             userOrbitYaw = savedInstanceState.getFloat("orbit_yaw", -17f)
             userOrbitPitch = savedInstanceState.getFloat("orbit_pitch", 9f)
+            pendingAutoLaunchAfterPermission = savedInstanceState.getBoolean("pending_auto_launch", false)
         }
 
         val prefs = getSharedPreferences("obake_prefs", MODE_PRIVATE)
@@ -912,11 +914,18 @@ class MainActivity : AppCompatActivity() {
         super.onSaveInstanceState(outState)
         outState.putFloat("orbit_yaw", userOrbitYaw)
         outState.putFloat("orbit_pitch", userOrbitPitch)
+        outState.putBoolean("pending_auto_launch", pendingAutoLaunchAfterPermission)
     }
 
     override fun onResume() {
         super.onResume()
         previewObake.onHostResume()
+        if (pendingAutoLaunchAfterPermission && Settings.canDrawOverlays(this)) {
+            pendingAutoLaunchAfterPermission = false
+            if (!ObakeOverlayService.isRunning) {
+                startObakeService()
+            }
+        }
     }
 
     override fun onPause() {
@@ -1303,6 +1312,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun requestOverlayPermission() {
+        pendingAutoLaunchAfterPermission = true
         val directIntent = Intent(
             Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
             Uri.parse("package:$packageName")

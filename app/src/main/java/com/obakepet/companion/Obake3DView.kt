@@ -11,10 +11,12 @@ import android.opengl.GLUtils
 import android.opengl.Matrix
 import android.widget.FrameLayout
 import java.io.File
-import java.util.concurrent.atomic.AtomicReference
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.FloatBuffer
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import javax.microedition.khronos.egl.EGL10
 import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.egl.EGLDisplay
@@ -28,13 +30,12 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 
 /**
- * 10/10 High-Poly Sculpted 3D Renderer (OpenGL ES 2.0 + 4x MSAA + Valley-Attenuated Adaptive Outline)
- * - C2-continuous dome-to-skirt transition (zero forehead seam ring)
- * - Velocity-reactive dynamic ghost cloak tail
- * - Viewport-scaled constant-pixel-width #23110D ink contour with concave valley attenuation
- * - Eye look-at tracking + anti-clipped SDF expressions
- * - 3D projected custom PNG texture decal support (retains full 3D lighting & physics)
- * - Full GL shader/buffer/texture lifecycle cleanup & shader compilation validation
+ * Sculpted 3D Chibi Yokai Renderer (OpenGL ES 2.0 + 4x MSAA + Valley-Attenuated Adaptive Outline)
+ * - Spine-lofted chibi yokai body with chubby cheeks, neck constriction & S-curve pointed spirit tail
+ * - Articulated chibi mitten arms with shoulder AO and expression-reactive poses
+ * - Tapered crown spirit wisp with velocity-reactive sway
+ * - Specular eye catchlights + ambient hitodama spirit particles
+ * - Serial single-thread custom PNG sprite loader & full synchronous GL resource lifecycle
  */
 @SuppressLint("ViewConstructor")
 class Obake3DView(
@@ -77,6 +78,10 @@ class Obake3DView(
     private val glView: GLSurfaceView
     private val renderer: ObakeMeshRenderer
 
+    private val spriteLoaderExecutor = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "ObakeSpriteLoader").apply { isDaemon = true }
+    }
+    private val spriteReloadQueued = AtomicBoolean(false)
     private val pendingCustomBitmapRef = AtomicReference<Bitmap?>(null)
     @Volatile private var clearCustomTextureFlag = false
     @Volatile private var hasCustomTexture = false
@@ -112,9 +117,16 @@ class Obake3DView(
         lastCustomExists = exists
         lastCustomModified = modified
 
-        Thread {
-            if (exists) {
-                val bmp = runCatching { BitmapFactory.decodeFile(file.absolutePath) }.getOrNull()
+        if (spriteLoaderExecutor.isShutdown) return
+        if (!force && !spriteReloadQueued.compareAndSet(false, true)) {
+            return
+        }
+
+        spriteLoaderExecutor.execute {
+            spriteReloadQueued.set(false)
+            val currentFile = File(appCtx.filesDir, "custom_obake.png")
+            if (currentFile.exists()) {
+                val bmp = runCatching { BitmapFactory.decodeFile(currentFile.absolutePath) }.getOrNull()
                 if (bmp != null) {
                     customAspectRatio = (bmp.width.toFloat() / bmp.height.coerceAtLeast(1).toFloat())
                         .coerceIn(0.4f, 2.5f)
@@ -136,7 +148,7 @@ class Obake3DView(
                 hasCustomTexture = false
                 glView.post { glView.requestRender() }
             }
-        }.start()
+        }
     }
 
     fun requestFrame() {
@@ -153,6 +165,7 @@ class Obake3DView(
     }
 
     fun releaseResources() {
+        spriteLoaderExecutor.shutdownNow()
         val leftover = pendingCustomBitmapRef.getAndSet(null)
         if (leftover != null && !leftover.isRecycled) {
             leftover.recycle()
@@ -202,6 +215,7 @@ class Obake3DView(
         private var bPosLoc = -1
         private var bResLoc = -1
         private var bExtraLoc = -1
+        private var bTimeLoc = -1
 
         private var mPosLoc = -1
         private var mNormLoc = -1
@@ -252,6 +266,7 @@ class Obake3DView(
                 bPosLoc = GLES20.glGetAttribLocation(backdropProgram, "aPos")
                 bResLoc = GLES20.glGetUniformLocation(backdropProgram, "uResolution")
                 bExtraLoc = GLES20.glGetUniformLocation(backdropProgram, "uExtra")
+                bTimeLoc = GLES20.glGetUniformLocation(backdropProgram, "uTime")
             }
 
             meshProgram = createProgram(MESH_VS, MESH_FS)
@@ -283,13 +298,13 @@ class Obake3DView(
             GLES20.glViewport(0, 0, viewportW, viewportH)
 
             val aspect = viewportW.toFloat() / viewportH.toFloat()
-            val fovDeg = if (isPreviewStage) 32f else 30f
+            val fovDeg = if (isPreviewStage) 33f else 31f
             Matrix.perspectiveM(projMatrix, 0, fovDeg, aspect, 0.5f, 12f)
-            val camZ = if (isPreviewStage) 2.72f else 2.50f
+            val camZ = if (isPreviewStage) 2.86f else 2.64f
             Matrix.setLookAtM(
                 viewMatrix, 0,
-                0f, 0.24f, camZ,
-                0f, -0.04f, 0f,
+                0f, 0.22f, camZ,
+                0f, 0.04f, 0f,
                 0f, 1f, 0f
             )
         }
@@ -326,7 +341,7 @@ class Obake3DView(
 
             syncCustomTextureIfNeeded()
 
-            // 1. Frosted Liquid Glass Orb (Preview) + Grounded Contact Shadow + Floating Hearts
+            // 1. Frosted Liquid Glass Orb (Preview) + Hitodama Orbs + Contact Shadow + Floating Hearts
             GLES20.glDisable(GLES20.GL_DEPTH_TEST)
             GLES20.glDisable(GLES20.GL_CULL_FACE)
             GLES20.glDepthMask(false)
@@ -347,6 +362,7 @@ class Obake3DView(
                 petHeartAlpha,
                 if (isDockedEdge) 1f else 0f
             )
+            GLES20.glUniform1f(bTimeLoc, wavePhase)
             GLES20.glEnableVertexAttribArray(bPosLoc)
             GLES20.glVertexAttribPointer(bPosLoc, 2, GLES20.GL_FLOAT, false, 0, quadBuffer)
             GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
@@ -354,7 +370,7 @@ class Obake3DView(
 
             // 2. Compute 3D Model-View-Projection Matrix
             Matrix.setIdentityM(modelMatrix, 0)
-            Matrix.translateM(modelMatrix, 0, 0f, -0.02f, 0f)
+            Matrix.translateM(modelMatrix, 0, 0f, -0.04f, 0f)
             Matrix.rotateM(modelMatrix, 0, rollDegrees, 0f, 0f, 1f)
             Matrix.rotateM(modelMatrix, 0, pitchDegrees, 1f, 0f, 0f)
             Matrix.rotateM(modelMatrix, 0, yawDegrees, 0f, 1f, 0f)
@@ -372,7 +388,7 @@ class Obake3DView(
             GLES20.glUseProgram(meshProgram)
             GLES20.glUniformMatrix4fv(mMvpLoc, 1, false, mvpMatrix, 0)
             GLES20.glUniformMatrix4fv(mModelLoc, 1, false, modelMatrix, 0)
-            GLES20.glUniform3f(mDeformLoc, wavePhase, tailLagX, if (isPreviewStage) 0f else 1f)
+            GLES20.glUniform3f(mDeformLoc, wavePhase, tailLagX, (stretchY - 1f).coerceIn(-0.35f, 0.35f))
             GLES20.glUniform4f(
                 mFaceLoc,
                 expression.ordinal.toFloat(),
@@ -393,7 +409,7 @@ class Obake3DView(
             GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, vboId)
             GLES20.glBindBuffer(GLES20.GL_ELEMENT_ARRAY_BUFFER, iboId)
 
-            val stride = 8 * 4
+            val stride = 9 * 4
             GLES20.glEnableVertexAttribArray(mPosLoc)
             GLES20.glVertexAttribPointer(mPosLoc, 3, GLES20.GL_FLOAT, false, stride, 0)
 
@@ -401,21 +417,21 @@ class Obake3DView(
             GLES20.glVertexAttribPointer(mNormLoc, 3, GLES20.GL_FLOAT, false, stride, 3 * 4)
 
             GLES20.glEnableVertexAttribArray(mMetaLoc)
-            GLES20.glVertexAttribPointer(mMetaLoc, 2, GLES20.GL_FLOAT, false, stride, 6 * 4)
+            GLES20.glVertexAttribPointer(mMetaLoc, 3, GLES20.GL_FLOAT, false, stride, 6 * 4)
 
             // Pass A: Viewport-Adaptive Valley-Attenuated #23110D Espresso Ink Outline
             GLES20.glDepthFunc(GLES20.GL_LESS)
             GLES20.glCullFace(GLES20.GL_FRONT)
             val minDimPx = min(viewportW, viewportH).toFloat().coerceAtLeast(48f)
             val hullWidth = if (isPreviewStage) {
-                0.0215f
+                0.0205f
             } else {
-                (5.2f / minDimPx).coerceIn(0.024f, 0.046f)
+                (5.0f / minDimPx).coerceIn(0.023f, 0.044f)
             }
             GLES20.glUniform2f(mOutlineLoc, 1f, hullWidth)
             GLES20.glDrawElements(GLES20.GL_TRIANGLES, indexCount, GLES20.GL_UNSIGNED_INT, 0)
 
-            // Pass B: Solid Matte-Clay 3D Obake + High-Precision Facial Features / 3D Decal
+            // Pass B: Solid Matte-Clay 3D Chibi Yokai + Facial Features / 3D Decal
             GLES20.glDepthFunc(GLES20.GL_LEQUAL)
             GLES20.glCullFace(GLES20.GL_BACK)
             GLES20.glUniform2f(mOutlineLoc, 0f, 0f)
@@ -466,157 +482,307 @@ class Obake3DView(
             return t * t * t * (t * (t * 6f - 15f) + 10f)
         }
 
-        /**
-         * Evaluates C2-continuous 3D sculpted Obake surface for meridian v in [0, 1] and azimuth phi in [0, 2*PI].
-         */
-        private fun evalObakeSurface(v: Float, phi: Float): FloatArray {
-            val theta = v * PI.toFloat() * 0.5f
-            val sinT = sin(theta)
-            val cosT = cos(theta)
-
-            // C2 quintic blend between hemispherical head crown and flared pleated cloak body
-            val blend = smootherstep(0.24f, 0.56f, v)
-            val tBody = ((v - 0.34f) / 0.66f).coerceIn(0f, 1f)
-            val bodySmooth = tBody * tBody * (3f - 2f * tBody)
-
-            val domeY = 0.22f + 0.355f * cosT
-            val cloakY = 0.245f - 0.620f * tBody
-            val baseY = domeY * (1f - blend) + cloakY * blend
-
-            val domeRx = 0.362f * sinT
-            val domeRz = 0.338f * sinT
-            val cloakRx = 0.362f + 0.088f * bodySmooth
-            val cloakRz = 0.338f + 0.072f * bodySmooth
-
-            val baseRx = domeRx * (1f - blend) + cloakRx * blend
-            val baseRz = domeRz * (1f - blend) + cloakRz * blend
-
-            val skirt = smoothstep(0.10f, -0.375f, baseY)
-            val pleatRamp = skirt.pow(1.35f)
-            val hemRamp = skirt.pow(1.55f)
-
-            val primaryWave = 3.0f * phi + 0.42f
-            val secondaryWave = 2.0f * phi - 0.35f
-            val hemWave = hemRamp * (0.064f * cos(primaryWave) + 0.016f * sin(secondaryWave))
-            val radialDrape = pleatRamp * (0.044f * cos(primaryWave) + 0.012f * sin(secondaryWave))
-
-            val x = (baseRx + radialDrape) * sin(phi)
-            val z = (baseRz + radialDrape * 0.90f) * cos(phi) - skirt.pow(1.9f) * 0.022f
-            val y = baseY + hemWave
-
-            val valley = (0.5f - 0.5f * cos(primaryWave)).coerceIn(0f, 1f)
-            val ao = 1.0f - pleatRamp * (0.36f * valley + 0.12f)
-
-            return floatArrayOf(x, y, z, skirt, ao)
+        private fun gaussian(x: Float, center: Float, sigma: Float): Float {
+            val d = (x - center) / sigma
+            return kotlin.math.exp(-0.5f * d * d)
         }
 
-        private fun buildSculptedObakeMesh() {
-            val rings = 96
-            val sectors = 128
-            val strideFloats = 8
+        /**
+         * Evaluates C2-continuous spine-lofted chibi yokai body for meridian v in [0, 1] and azimuth phi in [0, 2*PI].
+         * Features: rounded dome crown, chubby lower cheeks (v 0.20..0.34), soft neck waist (y ~ -0.02, r ~ 0.285),
+         * organic cloak swell, and tapered S-curve pointed spirit tail (y = -0.46, z = -0.23, slight +X curl).
+         */
+        private fun evalObakeBodySurface(v: Float, phi: Float): FloatArray {
+            val neckV = 0.42f
+            val spineY: Float
+            if (v <= neckV) {
+                val uHead = v / neckV
+                spineY = -0.02f + 0.54f * cos(uHead * (PI.toFloat() * 0.5f))
+            } else {
+                val t = ((v - neckV) / (1f - neckV)).coerceIn(0f, 1f)
+                val t2 = t * t
+                val t3 = t2 * t
+                val h00 = 2f * t3 - 3f * t2 + 1f
+                val h10 = t3 - 2f * t2 + t
+                val h01 = -2f * t3 + 3f * t2
+                val h11 = t3 - t2
+                spineY = h00 * (-0.02f) + h10 * (-1.17f) + h01 * (-0.46f) + h11 * (-0.12f)
+            }
 
-            val vertCount = (rings + 1) * (sectors + 1) + 1
-            val verts = FloatArray(vertCount * strideFloats)
+            val tailCurve = smootherstep(0.40f, 1.0f, v)
+            val spineZ = -0.23f * tailCurve.pow(1.45f) + 0.028f * sin(tailCurve * PI.toFloat())
+            val spineX = 0.082f * tailCurve.pow(1.65f)
 
-            val epsV = 0.0022f
-            val epsPhi = 0.0035f
+            // Cross-section radial profile: rounded crown -> chubby cheeks -> neck waist -> cloak swell -> tapered tip
+            val crownOpen = sin((min(v / 0.27f, 1f)) * (PI.toFloat() * 0.5f))
+            val neckPinch = gaussian(v, 0.42f, 0.075f)
+            val cloakSwell = gaussian(v, 0.59f, 0.135f)
+            val tailTaper = (1f - smootherstep(0.56f, 1.0f, v)).pow(0.84f)
 
-            var ptr = 0
+            var baseR = (0.352f * crownOpen - 0.072f * neckPinch + 0.048f * cloakSwell) * tailTaper
+            baseR = max(baseR, 0f)
+
+            // Chubby lower cheeks around v in [0.20..0.34]
+            val cheekBand = gaussian(v, 0.275f, 0.052f)
+            val sinPhi = sin(phi)
+            val cosPhi = cos(phi)
+            val lateralCheek = sinPhi * sinPhi
+            val frontBias = 0.65f + 0.35f * cosPhi
+            val cheekBulge = cheekBand * (0.032f * lateralCheek * frontBias)
+
+            // Subtle organic cloak drapery folds on mid-body (fades out cleanly before pointed tail tip)
+            val cloakBand = smoothstep(0.42f, 0.54f, v) * (1f - smoothstep(0.74f, 0.94f, v))
+            val primaryWave = 3.0f * phi + 0.42f
+            val secondaryWave = 2.0f * phi - 0.35f
+            val radialDrape = cloakBand * (0.028f * cos(primaryWave) + 0.009f * sin(secondaryWave))
+
+            val rx = baseR + cheekBulge + radialDrape
+            val rz = baseR * 0.94f + cheekBulge * 0.55f + radialDrape * 0.88f
+
+            val x = spineX + rx * sinPhi
+            val z = spineZ + rz * cosPhi
+            val y = spineY
+
+            val flexFactor = smootherstep(0.36f, 1.0f, v)
+            val valley = (0.5f - 0.5f * cos(primaryWave)).coerceIn(0f, 1f)
+            val neckAo = 0.08f * neckPinch
+            val ao = (1.0f - cloakBand * (0.28f * valley + 0.08f) - neckAo).coerceIn(0.55f, 1.0f)
+
+            return floatArrayOf(x, y, z, flexFactor, ao)
+        }
+
+        /**
+         * Evaluates articulated chibi mitten arm surface (side = -1f for left, +1f for right).
+         * Root anchored inside shoulder (x = +/-0.23, y = -0.035) extending to rounded mitten tip (x = +/-0.46, y = -0.105).
+         */
+        private fun evalMittenArmSurface(side: Float, u: Float, theta: Float): FloatArray {
+            val uClamped = u.coerceIn(0f, 1f)
+            val cx = side * (0.225f + 0.235f * uClamped)
+            val cy = -0.032f - 0.073f * uClamped.pow(1.15f)
+            val cz = 0.030f + 0.048f * sin(uClamped * PI.toFloat() * 0.72f)
+
+            // Plush mitten capsule profile with smooth closed tips at u=0 and u=1
+            val tipCap = sqrt(max(0f, 1f - ((uClamped - 0.32f) / 0.68f).coerceAtLeast(0f).pow(2)))
+            val rootCap = smoothstep(-0.02f, 0.14f, uClamped)
+            val mittenPuff = 1f + 0.14f * gaussian(uClamped, 0.66f, 0.22f)
+            val rCross = 0.072f * tipCap * rootCap * mittenPuff
+            val rY = rCross * 0.92f
+            val rZ = rCross * 1.05f
+
+            val cosT = cos(theta)
+            val sinT = sin(theta)
+
+            // Tangent along arm centerline for orthogonal cross-section frame
+            val tx = side * 0.235f
+            val ty = -0.078f
+            val tLen = sqrt(tx * tx + ty * ty).coerceAtLeast(1e-5f)
+            val ux = -ty / tLen
+            val uy = tx / tLen
+
+            val radialInPlane = rY * cosT
+            val x = cx + ux * radialInPlane
+            val y = cy + uy * radialInPlane
+            val z = cz + rZ * sinT
+
+            val flexFactor = smoothstep(0.12f, 1.0f, uClamped)
+            val ao = (0.64f + 0.36f * smoothstep(0.05f, 0.45f, uClamped)).coerceIn(0.55f, 1.0f)
+            return floatArrayOf(x, y, z, flexFactor, ao)
+        }
+
+        /**
+         * Evaluates tapered crown spirit wisp atop the head (y = +0.48..0.70) with graceful backward & lateral curve.
+         */
+        private fun evalCrownWispSurface(u: Float, theta: Float): FloatArray {
+            val uClamped = u.coerceIn(0f, 1f)
+            val cx = 0.034f * sin(uClamped * PI.toFloat() * 1.15f)
+            val cy = 0.475f + 0.225f * uClamped
+            val cz = -0.015f - 0.115f * uClamped.pow(1.42f)
+
+            val rootCap = smoothstep(-0.02f, 0.14f, uClamped)
+            val tipTaper = (1f - uClamped).pow(0.80f)
+            val r = 0.066f * rootCap * tipTaper
+
+            val x = cx + r * sin(theta)
+            val z = cz + r * cos(theta)
+            val y = cy
+
+            val flexFactor = uClamped.pow(1.30f)
+            val ao = (0.72f + 0.28f * smoothstep(0.0f, 0.38f, uClamped)).coerceIn(0.55f, 1.0f)
+            return floatArrayOf(x, y, z, flexFactor, ao)
+        }
+
+        private fun appendParametricSurface(
+            rings: Int,
+            sectors: Int,
+            partId: Float,
+            flipWinding: Boolean,
+            vertsList: FloatArray,
+            startVertOffset: Int,
+            indicesList: IntArray,
+            startIdxOffset: Int,
+            evalFn: (u: Float, phi: Float) -> FloatArray
+        ): Pair<Int, Int> {
+            val strideFloats = 9
+            val epsU = 0.0025f
+            val epsPhi = 0.0040f
+            var vPtr = startVertOffset * strideFloats
+
             for (i in 0..rings) {
-                val v = i.toFloat() / rings.toFloat()
+                val u = i.toFloat() / rings.toFloat()
                 for (j in 0..sectors) {
                     val phi = (j.toFloat() / sectors.toFloat()) * (2f * PI.toFloat())
-                    val p = evalObakeSurface(v, phi)
+                    val p = evalFn(u, phi)
 
-                    val nx: Float
-                    val ny: Float
-                    val nz: Float
-                    if (i == 0) {
-                        nx = 0f
-                        ny = 1f
-                        nz = 0f
-                    } else {
-                        val v0 = (v - epsV).coerceAtLeast(0.0005f)
-                        val v1 = (v + epsV).coerceAtMost(1.0f)
-                        val pV0 = evalObakeSurface(v0, phi)
-                        val pV1 = evalObakeSurface(v1, phi)
+                    val u0 = (u - epsU).coerceAtLeast(0.0005f)
+                    val u1 = (u + epsU).coerceAtMost(0.9995f)
+                    val pU0 = evalFn(u0, phi)
+                    val pU1 = evalFn(u1, phi)
 
-                        val pU0 = evalObakeSurface(v, phi - epsPhi)
-                        val pU1 = evalObakeSurface(v, phi + epsPhi)
+                    val pP0 = evalFn(u.coerceIn(0.001f, 0.999f), phi - epsPhi)
+                    val pP1 = evalFn(u.coerceIn(0.001f, 0.999f), phi + epsPhi)
 
-                        val dvx = pV1[0] - pV0[0]
-                        val dvy = pV1[1] - pV0[1]
-                        val dvz = pV1[2] - pV0[2]
+                    val dux = pU1[0] - pU0[0]
+                    val duy = pU1[1] - pU0[1]
+                    val duz = pU1[2] - pU0[2]
 
-                        val dux = pU1[0] - pU0[0]
-                        val duy = pU1[1] - pU0[1]
-                        val duz = pU1[2] - pU0[2]
+                    val dpx = pP1[0] - pP0[0]
+                    val dpy = pP1[1] - pP0[1]
+                    val dpz = pP1[2] - pP0[2]
 
-                        var cx = dvy * duz - dvz * duy
-                        var cy = dvz * dux - dvx * duz
-                        var cz = dvx * duy - dvy * dux
-                        val len = sqrt(cx * cx + cy * cy + cz * cz).coerceAtLeast(1e-6f)
-                        cx /= len
-                        cy /= len
-                        cz /= len
-                        nx = cx
-                        ny = cy
-                        nz = cz
+                    var cx = duy * dpz - duz * dpy
+                    var cy = duz * dpx - dux * dpz
+                    var cz = dux * dpy - duy * dpx
+                    if (flipWinding) {
+                        cx = -cx
+                        cy = -cy
+                        cz = -cz
                     }
+                    val len = sqrt(cx * cx + cy * cy + cz * cz).coerceAtLeast(1e-6f)
+                    cx /= len
+                    cy /= len
+                    cz /= len
 
-                    verts[ptr++] = p[0]
-                    verts[ptr++] = p[1]
-                    verts[ptr++] = p[2]
-                    verts[ptr++] = nx
-                    verts[ptr++] = ny
-                    verts[ptr++] = nz
-                    verts[ptr++] = p[3]
-                    verts[ptr++] = p[4]
+                    vertsList[vPtr++] = p[0]
+                    vertsList[vPtr++] = p[1]
+                    vertsList[vPtr++] = p[2]
+                    vertsList[vPtr++] = cx
+                    vertsList[vPtr++] = cy
+                    vertsList[vPtr++] = cz
+                    vertsList[vPtr++] = p[3]
+                    vertsList[vPtr++] = p[4]
+                    vertsList[vPtr++] = partId
                 }
             }
 
-            val capIdx = (rings + 1) * (sectors + 1)
-            verts[ptr++] = 0f
-            verts[ptr++] = -0.295f
-            verts[ptr++] = -0.022f
-            verts[ptr++] = 0f
-            verts[ptr++] = -1f
-            verts[ptr++] = 0f
-            verts[ptr++] = 1f
-            verts[ptr++] = 0.42f
-
-            val triCount = rings * sectors * 2 + sectors
-            val indices = IntArray(triCount * 3)
-            var idxPtr = 0
-
+            var iPtr = startIdxOffset
             val rowStride = sectors + 1
             for (i in 0 until rings) {
                 for (j in 0 until sectors) {
-                    val p00 = i * rowStride + j
-                    val p10 = (i + 1) * rowStride + j
-                    val p01 = i * rowStride + (j + 1)
-                    val p11 = (i + 1) * rowStride + (j + 1)
+                    val p00 = startVertOffset + i * rowStride + j
+                    val p10 = startVertOffset + (i + 1) * rowStride + j
+                    val p01 = startVertOffset + i * rowStride + (j + 1)
+                    val p11 = startVertOffset + (i + 1) * rowStride + (j + 1)
 
-                    indices[idxPtr++] = p00
-                    indices[idxPtr++] = p10
-                    indices[idxPtr++] = p01
+                    if (!flipWinding) {
+                        indicesList[iPtr++] = p00
+                        indicesList[iPtr++] = p10
+                        indicesList[iPtr++] = p01
 
-                    indices[idxPtr++] = p01
-                    indices[idxPtr++] = p10
-                    indices[idxPtr++] = p11
+                        indicesList[iPtr++] = p01
+                        indicesList[iPtr++] = p10
+                        indicesList[iPtr++] = p11
+                    } else {
+                        indicesList[iPtr++] = p00
+                        indicesList[iPtr++] = p01
+                        indicesList[iPtr++] = p10
+
+                        indicesList[iPtr++] = p01
+                        indicesList[iPtr++] = p11
+                        indicesList[iPtr++] = p10
+                    }
                 }
             }
 
-            val lastRowStart = rings * rowStride
-            for (j in 0 until sectors) {
-                val b0 = lastRowStart + j
-                val b1 = lastRowStart + j + 1
-                indices[idxPtr++] = b0
-                indices[idxPtr++] = capIdx
-                indices[idxPtr++] = b1
-            }
+            val nextVertOffset = startVertOffset + (rings + 1) * (sectors + 1)
+            return nextVertOffset to iPtr
+        }
 
-            indexCount = indices.size
+        private fun buildSculptedObakeMesh() {
+            val strideFloats = 9
+
+            val bodyRings = 96
+            val bodySectors = 112
+            val armRings = 28
+            val armSectors = 32
+            val wispRings = 32
+            val wispSectors = 32
+
+            val bodyVerts = (bodyRings + 1) * (bodySectors + 1)
+            val armVerts = (armRings + 1) * (armSectors + 1)
+            val wispVerts = (wispRings + 1) * (wispSectors + 1)
+            val totalVerts = bodyVerts + armVerts * 2 + wispVerts
+
+            val bodyIndices = bodyRings * bodySectors * 6
+            val armIndices = armRings * armSectors * 6
+            val wispIndices = wispRings * wispSectors * 6
+            val totalIndices = bodyIndices + armIndices * 2 + wispIndices
+
+            val verts = FloatArray(totalVerts * strideFloats)
+            val indices = IntArray(totalIndices)
+
+            // 1. Spine-Lofted Chibi Yokai Body + Tapered S-Curve Spirit Tail (partId = 0.0)
+            var (vOff, iOff) = appendParametricSurface(
+                rings = bodyRings,
+                sectors = bodySectors,
+                partId = 0.0f,
+                flipWinding = false,
+                vertsList = verts,
+                startVertOffset = 0,
+                indicesList = indices,
+                startIdxOffset = 0
+            ) { v, phi -> evalObakeBodySurface(v, phi) }
+
+            // 2. Left Chibi Mitten Arm (partId = 1.0)
+            val resLeftArm = appendParametricSurface(
+                rings = armRings,
+                sectors = armSectors,
+                partId = 1.0f,
+                flipWinding = true,
+                vertsList = verts,
+                startVertOffset = vOff,
+                indicesList = indices,
+                startIdxOffset = iOff
+            ) { u, theta -> evalMittenArmSurface(-1.0f, u, theta) }
+            vOff = resLeftArm.first
+            iOff = resLeftArm.second
+
+            // 3. Right Chibi Mitten Arm (partId = 2.0)
+            val resRightArm = appendParametricSurface(
+                rings = armRings,
+                sectors = armSectors,
+                partId = 2.0f,
+                flipWinding = false,
+                vertsList = verts,
+                startVertOffset = vOff,
+                indicesList = indices,
+                startIdxOffset = iOff
+            ) { u, theta -> evalMittenArmSurface(1.0f, u, theta) }
+            vOff = resRightArm.first
+            iOff = resRightArm.second
+
+            // 4. Crown Spirit Wisp (partId = 3.0)
+            val resWisp = appendParametricSurface(
+                rings = wispRings,
+                sectors = wispSectors,
+                partId = 3.0f,
+                flipWinding = false,
+                vertsList = verts,
+                startVertOffset = vOff,
+                indicesList = indices,
+                startIdxOffset = iOff
+            ) { u, theta -> evalCrownWispSurface(u, theta) }
+
+            indexCount = resWisp.second
 
             val vBuf = ByteBuffer.allocateDirect(verts.size * 4)
                 .order(ByteOrder.nativeOrder())
@@ -702,6 +868,7 @@ class Obake3DView(
 
             uniform vec2 uResolution;
             uniform vec4 uExtra; // x: isPreviewStage, y: floatHeight, z: heartAlpha, w: isDocked
+            uniform float uTime;
 
             float sdHeart2D(vec2 p) {
                 p.x = abs(p.x);
@@ -742,6 +909,24 @@ class Obake3DView(
                     }
                 }
 
+                // 1.2. Soft Ambient Hitodama Spirit Orbs
+                float insideOrbMask = (uExtra.x > 0.5) ? smoothstep(0.004, -0.004, orbDist) : 1.0;
+                float hitodamaScale = (uExtra.x > 0.5) ? 1.0 : 0.55;
+                vec2 hPos1 = vec2(-0.31 + sin(uTime * 0.42) * 0.028, 0.24 + cos(uTime * 0.55) * 0.032);
+                vec2 hPos2 = vec2(0.32 + cos(uTime * 0.38) * 0.025, -0.14 + sin(uTime * 0.48) * 0.030);
+                float dH1 = length(uv - hPos1);
+                float dH2 = length(uv - hPos2);
+                float glow1 = (exp(-dH1 * dH1 * 950.0) * 0.42 + exp(-dH1 * dH1 * 180.0) * 0.14) * insideOrbMask * hitodamaScale;
+                float glow2 = (exp(-dH2 * dH2 * 1250.0) * 0.34 + exp(-dH2 * dH2 * 230.0) * 0.11) * insideOrbMask * hitodamaScale;
+                vec3 hitodamaCol1 = vec3(0.73, 0.90, 0.88);
+                vec3 hitodamaCol2 = vec3(0.84, 0.80, 0.98);
+                float totalHito = clamp(glow1 + glow2, 0.0, 0.65);
+                if (totalHito > 0.002) {
+                    vec3 hBlend = (hitodamaCol1 * glow1 + hitodamaCol2 * glow2) / max(glow1 + glow2, 0.0001);
+                    col = mix(col, hBlend, totalHito);
+                    if (uExtra.x < 0.5) alpha = max(alpha, totalHito * 0.72);
+                }
+
                 // 1.5. Docked Edge Visual Indicator (soft sage-silver aura when docked in overlay mode)
                 if (uExtra.x < 0.5 && uExtra.w > 0.5) {
                     float dCenter = length(uv);
@@ -756,14 +941,13 @@ class Obake3DView(
                 // 2. Grounded Contact Shadow (Only visible when near surface/floor, fades out in mid-air)
                 float heightScale = clamp(1.0 - uExtra.y * 1.45, 0.0, 1.0);
                 if (heightScale > 0.01) {
-                    vec2 shadowCenter = (uExtra.x > 0.5) ? vec2(0.02, -0.325) : vec2(0.0, -0.365);
-                    vec2 shadowRad = vec2(0.25 * heightScale, 0.054 * heightScale);
+                    vec2 shadowCenter = (uExtra.x > 0.5) ? vec2(0.02, -0.345) : vec2(0.0, -0.375);
+                    vec2 shadowRad = vec2(0.23 * heightScale, 0.048 * heightScale);
                     vec2 sUV = (uv - shadowCenter) / shadowRad;
                     float sDist = dot(sUV, sUV);
-                    float shadowAlpha = exp(-sDist * 1.95) * 0.40 * heightScale;
+                    float shadowAlpha = exp(-sDist * 1.95) * 0.38 * heightScale;
                     if (uExtra.x > 0.5) {
-                        float insideOrb = smoothstep(0.004, -0.004, orbDist);
-                        col = mix(col, vec3(0.035, 0.032, 0.062), shadowAlpha * insideOrb);
+                        col = mix(col, vec3(0.035, 0.032, 0.062), shadowAlpha * insideOrbMask);
                     } else {
                         col = mix(col, vec3(0.03, 0.025, 0.055), shadowAlpha);
                         alpha = max(alpha, shadowAlpha);
@@ -774,7 +958,7 @@ class Obake3DView(
                 if (uExtra.z > 0.01) {
                     vec3 inkColor = vec3(0.137, 0.067, 0.051);
                     float lift = (1.0 - uExtra.z) * 0.14;
-                    vec2 hUV = (uv - vec2(0.26, 0.24 + lift)) / 0.072;
+                    vec2 hUV = (uv - vec2(0.28, 0.25 + lift)) / 0.070;
                     hUV.y = -hUV.y;
                     float hd = sdHeart2D(hUV);
                     float hRim = smoothstep(0.08, 0.04, hd) * uExtra.z;
@@ -789,7 +973,7 @@ class Obake3DView(
                     float w2 = clamp((uExtra.z - 0.15) / 0.85, 0.0, 1.0);
                     if (w2 > 0.01) {
                         float lift2 = (1.0 - w2) * 0.17;
-                        vec2 hUV2 = (uv - vec2(-0.25, 0.21 + lift2)) / 0.052;
+                        vec2 hUV2 = (uv - vec2(-0.27, 0.22 + lift2)) / 0.050;
                         hUV2.y = -hUV2.y;
                         float hd2 = sdHeart2D(hUV2);
                         float hRim2 = smoothstep(0.08, 0.04, hd2) * w2;
@@ -819,38 +1003,65 @@ class Obake3DView(
         private const val MESH_VS = """
             attribute vec3 aPos;
             attribute vec3 aNormal;
-            attribute vec2 aMeta; // x: skirtFactor, y: bakedCreaseAO
+            attribute vec3 aMeta; // x: flexFactor, y: bakedCreaseAO, z: partId (0=body, 1=leftArm, 2=rightArm, 3=wisp)
 
             uniform mat4 uMVP;
             uniform mat4 uModel;
             uniform vec2 uOutline; // x: isOutlinePass (1.0/0.0), y: worldThickness
-            uniform vec3 uDeform;  // x: wavePhase, y: tailLagX, z: isOverlayMode
+            uniform vec3 uDeform;  // x: wavePhase, y: tailLagX, z: jumpLift
+            uniform vec4 uFace;    // x: exprIdx, y: blinkProgress, z: blushBoost, w: hasCustomTex
 
             varying vec3 vLocalPos;
             varying vec3 vWorldNormal;
             varying float vCreaseAO;
+            varying float vPartId;
 
             void main() {
-                float skirt = aMeta.x;
-                float skirt2 = skirt * skirt;
+                float flex = aMeta.x;
+                float flex2 = flex * flex;
+                float partId = aMeta.z;
 
                 vec3 p = aPos;
-                float clothRipple = skirt2 * 0.012 * sin(p.x * 9.0 + uDeform.x) * cos(p.z * 6.5 - uDeform.x * 0.7);
-                p.y += clothRipple;
 
-                // Velocity-reactive ghost cloak tail flare (C1-smooth across zero velocity)
-                float tailDir = clamp(uDeform.y, -1.0, 1.0);
-                float dirSmooth = clamp(tailDir * 10.0, -1.0, 1.0);
-                float trailSide = smoothstep(-0.12, 0.42, p.x * dirSmooth);
-                float dynamicTail = skirt2 * (tailDir * 0.145 + dirSmooth * abs(tailDir) * trailSide * 0.125);
-                p.x += dynamicTail;
+                if (partId < 0.5) {
+                    // Main spine-lofted body & tapered S-curve spirit tail
+                    float clothRipple = flex2 * 0.010 * sin(p.x * 8.5 + uDeform.x) * cos(p.z * 6.0 - uDeform.x * 0.7);
+                    p.y += clothRipple;
+
+                    float tailDir = clamp(uDeform.y, -1.0, 1.0);
+                    float tailBend = flex2 * (tailDir * 0.145 + sin(uDeform.x * 0.85) * 0.018);
+                    p.x += tailBend;
+                    p.z -= abs(tailDir) * flex2 * 0.032;
+                } else if (partId < 2.5) {
+                    // Articulated chibi mitten arms (1.0 = Left -X, 2.0 = Right +X)
+                    float side = (partId < 1.5) ? -1.0 : 1.0;
+                    float phase = (partId < 1.5) ? 0.0 : 3.14159;
+                    float hoverSwing = sin(uDeform.x * 0.95 + phase) * 0.024 * flex;
+                    float jumpLift = clamp(uDeform.z, -0.25, 0.35) * 0.24 * flex;
+                    p.y += hoverSwing + jumpLift;
+                    p.z += cos(uDeform.x * 0.95 + phase) * 0.016 * flex;
+
+                    // Cup mitten hands gently toward cheeks during SHY_BLUSH / PEEKABOO (exprIdx == 4)
+                    float shyMask = (uFace.x > 3.5 && uFace.x < 4.5) ? 1.0 : 0.0;
+                    if (shyMask > 0.5) {
+                        p.x -= side * 0.105 * flex;
+                        p.y += 0.095 * flex;
+                        p.z += 0.115 * flex;
+                    }
+                } else {
+                    // Crown spirit wisp (partId == 3.0)
+                    float tailDir = clamp(uDeform.y, -1.0, 1.0);
+                    p.x += flex * (sin(uDeform.x * 1.15) * 0.034 + tailDir * 0.072);
+                    p.z += flex * (cos(uDeform.x * 0.95) * 0.020 - abs(tailDir) * 0.022);
+                }
 
                 vLocalPos = p;
                 vCreaseAO = aMeta.y;
+                vPartId = partId;
                 vWorldNormal = normalize(mat3(uModel) * aNormal);
 
                 if (uOutline.x > 0.5) {
-                    // Attenuate outline extrusion inside deep concave drape valleys to prevent self-intersection
+                    // Attenuate outline extrusion inside deep concave drape valleys & joints to prevent self-intersection
                     float valleyGuard = mix(0.28, 1.0, smoothstep(0.62, 0.96, aMeta.y));
                     p += aNormal * (uOutline.y * valleyGuard);
                 }
@@ -868,6 +1079,7 @@ class Obake3DView(
             varying vec3 vLocalPos;
             varying vec3 vWorldNormal;
             varying float vCreaseAO;
+            varying float vPartId;
 
             uniform vec2 uOutline; // x: isOutlinePass, y: thickness
             uniform vec4 uFace;    // x: exprIdx, y: blinkProgress, z: blushBoost, w: hasCustomTex
@@ -935,15 +1147,15 @@ class Obake3DView(
                 clayCol = mix(clayCol, ivoryCore, smoothstep(0.38, 0.78, wrapDiff));
                 clayCol = mix(clayCol, crownHighlight, smoothstep(0.78, 0.98, diffKey));
 
-                // Sculpted ambient occlusion inside vertical cloak drape valleys & hem
+                // Sculpted ambient occlusion inside cloak drape valleys, neck & shoulder joints
                 clayCol *= mix(0.64, 1.0, vCreaseAO);
 
                 // Warm studio bounce & soft rim separation
                 clayCol += vec3(0.94, 0.86, 0.79) * (0.045 * (1.0 - diffKey) * fillLight);
                 clayCol += vec3(0.98, 0.95, 0.92) * (0.040 * backRim);
 
-                // Front-hemisphere smooth fade guard prevents hard clipping at wide rotation angles
-                float frontFade = smoothstep(0.03, 0.14, vLocalPos.z);
+                // Front-hemisphere smooth fade guard on main body (partId < 0.5)
+                float frontFade = (vPartId < 0.5) ? smoothstep(0.03, 0.14, vLocalPos.z) : 0.0;
 
                 if (frontFade > 0.001) {
                     if (uFace.w > 0.5) {
@@ -969,8 +1181,8 @@ class Obake3DView(
                         float isBlushExpr = ((expr > 2.5 && expr < 3.5) || (expr > 3.5 && expr < 4.5)) ? 1.0 : 0.0;
                         float totalBlush = max(isBlushExpr * (expr > 3.5 ? 0.52 : 0.36), uFace.z * 0.52);
                         if (totalBlush > 0.01) {
-                            float dBL = length((vLocalPos.xy - vec2(-0.215, 0.068) - gazeShift * 0.4) / vec2(0.066, 0.035));
-                            float dBR = length((vLocalPos.xy - vec2(0.210, 0.058) - gazeShift * 0.4) / vec2(0.066, 0.035));
+                            float dBL = length((vLocalPos.xy - vec2(-0.215, 0.068) - gazeShift * 0.4) / vec2(0.068, 0.036));
+                            float dBR = length((vLocalPos.xy - vec2(0.210, 0.058) - gazeShift * 0.4) / vec2(0.068, 0.036));
                             float blushMask = exp(-min(dBL, dBR) * 2.2) * totalBlush * frontFade;
                             clayCol = mix(clayCol, vec3(0.94, 0.53, 0.50), blushMask);
                         }
@@ -980,6 +1192,7 @@ class Obake3DView(
                         vec2 rEyeP = rot2(-0.26) * (vLocalPos.xy - vec2(0.142, 0.142) - gazeShift);
 
                         float eyeMask = 0.0;
+                        float catchlightMask = 0.0;
                         if (expr > 2.5 && expr < 3.5) {
                             float dL = sdArc2D(lEyeP - vec2(0.0, -0.010), 0.044, 1.05, 0.0125);
                             float dR = sdArc2D(rEyeP - vec2(0.0, -0.010), 0.044, 1.05, 0.0125);
@@ -996,9 +1209,22 @@ class Obake3DView(
                             float dL = sdEllipse2D(lEyeP, eyeRad);
                             float dR = sdEllipse2D(rEyeP, eyeRad);
                             eyeMask = aaMask(min(dL, dR));
+
+                            // Ivory specular catchlight (#FFFDF9) inside pupils tracking look direction
+                            if (blinkScale > 0.45) {
+                                vec2 specOffset1 = vec2(-0.017, 0.013 * blinkScale);
+                                vec2 specOffset2 = vec2(0.017, -0.011 * blinkScale);
+                                float c1L = length(lEyeP - specOffset1) - 0.0135 * curiousBoost;
+                                float c1R = length(rEyeP - specOffset1) - 0.0135 * curiousBoost;
+                                float c2L = length(lEyeP - specOffset2) - 0.0065 * curiousBoost;
+                                float c2R = length(rEyeP - specOffset2) - 0.0065 * curiousBoost;
+                                float specRaw = aaMask(min(min(c1L, c1R), min(c2L, c2R)));
+                                catchlightMask = specRaw * eyeMask;
+                            }
                         }
                         vec3 eyeCol = mix(inkColor, vec3(0.245, 0.135, 0.105), smoothstep(0.15, 0.85, wrapDiff) * 0.45);
                         clayCol = mix(clayCol, eyeCol, eyeMask * frontFade);
+                        clayCol = mix(clayCol, crownHighlight, catchlightMask * frontFade * 0.96);
 
                         // Mouth Coordinates
                         vec2 mP = vLocalPos.xy - vec2(-0.002, 0.045) - gazeShift * 0.65;

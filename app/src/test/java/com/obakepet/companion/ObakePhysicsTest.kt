@@ -28,11 +28,20 @@ class ObakePhysicsTest {
     }
 
     @Test
-    fun radialHit_rejectsTransparentCornersAndAcceptsCenter() {
+    fun radialHit_acceptsBodyArmsWispTailAndRejectsCorners() {
         val size = 200
+        // Center body
         assertTrue(ObakePhysics.isRadialHit(100f, 100f, size))
-        assertTrue(ObakePhysics.isRadialHit(140f, 140f, size))
+        // Crown wisp top & curled tail bottom
+        assertTrue(ObakePhysics.isRadialHit(100f, 8f, size))
+        assertTrue(ObakePhysics.isRadialHit(100f, 192f, size))
+        // Outstretched stubby arms
+        assertTrue(ObakePhysics.isRadialHit(14f, 100f, size))
+        assertTrue(ObakePhysics.isRadialHit(186f, 100f, size))
+        // Transparent outer corners pass through
         assertFalse(ObakePhysics.isRadialHit(5f, 5f, size))
+        assertFalse(ObakePhysics.isRadialHit(195f, 5f, size))
+        assertFalse(ObakePhysics.isRadialHit(5f, 195f, size))
         assertFalse(ObakePhysics.isRadialHit(195f, 195f, size))
     }
 
@@ -57,11 +66,12 @@ class ObakePhysicsTest {
     }
 
     @Test
-    fun soundEngine_synthesizesAllCuesWithExpectedLength() {
+    fun soundEngine_synthesizesAllCuesWithExpectedLengthAndNoClipping() {
         ObakeSoundEngine.Cue.values().forEach { cue ->
             val pcm = ObakeSoundEngine.synthesizePcm(cue)
             assertTrue("Buffer for $cue should be non-empty", pcm.isNotEmpty())
             assertEquals((22050 * cue.durationSec).toInt(), pcm.size)
+            assertTrue(pcm.all { it in -32767..32767 })
         }
     }
 }
