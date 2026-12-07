@@ -1,0 +1,119 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Obake</string>
+    <string name="app_subtitle">3D Spatial Companion</string>
+    <string name="tile_label">Obake 3D</string>
+    <string name="tile_label_live">Obake Live</string>
+    <string name="tile_sub_stop">Tap to stop</string>
+    <string name="tile_sub_launch">Tap to launch</string>
+
+    <!-- Status Badges -->
+    <string name="status_desc">Overlay service status</string>
+    <string name="status_hidden">HIDDEN</string>
+    <string name="status_docked">DOCKED</string>
+    <string name="status_live">3D LIVE</string>
+    <string name="status_idle">IDLE</string>
+
+    <!-- Hero Stage -->
+    <string name="orb_desc">Interactive 3D Obake preview. Drag to rotate, tap to pet, double tap to spin.</string>
+    <string name="orb_hint_format">%1$s · Drag to rotate · Tap to pet</string>
+    <string name="btn_reset_view">Reset View</string>
+    <string name="btn_reset_view_desc">Reset 3D camera angle</string>
+    <string name="gesture_head_rubbed">Head rubbed</string>
+    <string name="gesture_spin">360° Spin</string>
+    <string name="gesture_bounce">Boing!</string>
+    <string name="gesture_peekaboo">Peekaboo</string>
+    <string name="gesture_pet">Petted</string>
+    <string name="btn_launch_obake">Launch Obake</string>
+    <string name="btn_stop_obake">Stop Obake</string>
+
+    <!-- Sections -->
+    <string name="section_interaction">INTERACTION</string>
+    <string name="section_movement">MOVEMENT</string>
+    <string name="section_personality">PERSONALITY</string>
+    <string name="section_tuning">TUNING</string>
+    <string name="section_customization">CUSTOMIZATION</string>
+
+    <!-- Interactive Tricks -->
+    <string name="card_tricks_title">Interactive Tricks</string>
+    <string name="btn_summon_center">Summon Center</string>
+    <string name="btn_summon_center_desc">Recall Obake to center of screen</string>
+    <string name="msg_obake_centered">Obake centered on screen</string>
+    <string name="card_tricks_sub">Tap, double-tap, rub head, long-press, fling, or dock Obake to screen edges.</string>
+    <string name="banner_passthrough">Full Pass-Through is active · Screen touches pass right through Obake</string>
+    <string name="trick_pet">Pet</string>
+    <string name="trick_spin">360° Spin</string>
+    <string name="trick_bounce">Bounce</string>
+    <string name="trick_peekaboo">Peekaboo</string>
+
+    <!-- Movement Area -->
+    <string name="card_movement_title">Movement Area</string>
+    <string name="mode_fly_anywhere">Fly Anywhere</string>
+    <string name="mode_bottom_area">Bottom Area</string>
+
+    <!-- Subtle Expressions -->
+    <string name="card_mood_title">Subtle Expressions</string>
+    <string name="card_mood_hint">Swipe 8 moods →</string>
+    <string name="toggle_auto_mood_title">Natural Mood Shifts</string>
+    <string name="toggle_auto_mood_sub">Gently cycles calm &amp; cute expressions while roaming</string>
+    <string name="msg_mood_locked">Locked %1$s (Natural Mood Shifts paused)</string>
+
+    <string name="expr_signature_o">Signature \'o\'</string>
+    <string name="expr_gentle_smile">Gentle Smile</string>
+    <string name="expr_curious_gaze">Curious Gaze</string>
+    <string name="expr_cozy_squint">Cozy Squint</string>
+    <string name="expr_shy_blush">Soft Blush</string>
+    <string name="expr_soft_blink">Soft Blink</string>
+    <string name="expr_quiet_hum">Quiet Hum</string>
+    <string name="expr_peaceful_nap">Peaceful Nap</string>
+
+    <!-- Tuning -->
+    <string name="card_tuning_title">Motion &amp; Behavior</string>
+    <string name="slider_speed">Float Speed</string>
+    <string name="slider_size">Size</string>
+    <string name="slider_opacity">Opacity</string>
+    <string name="slider_reset_desc">%1$s value. Tap to reset to default.</string>
+    <string name="msg_speed_reset">Speed reset to 1.00x</string>
+    <string name="msg_size_reset">Size reset to 76 dp</string>
+    <string name="msg_opacity_reset">Opacity reset to 96%</string>
+    <string name="format_speed">%.2fx</string>
+    <string name="format_dp">%d dp</string>
+    <string name="format_pct">%d%%</string>
+
+    <string name="toggle_kbd_title">Keyboard Safe-Guard</string>
+    <string name="toggle_kbd_sub">Glides above open keyboard &amp; never blocks typing keys</string>
+    <string name="toggle_ghost_title">Full Pass-Through</string>
+    <string name="toggle_ghost_sub">Ignore all touches on Obake; turn off to pet, spin, or fling</string>
+    <string name="toggle_sound_title">Soft Clay Sound Effects</string>
+    <string name="toggle_sound_sub">Play subtle warm chimes when petting or spinning Obake</string>
+    <string name="toggle_boot_title">Auto-Start on Boot</string>
+    <string name="toggle_boot_sub">Restore Obake automatically after phone restarts</string>
+
+    <!-- Customization & Battery -->
+    <string name="card_custom_title">Appearance &amp; System</string>
+    <string name="btn_pick_image">Project Custom PNG onto 3D Obake</string>
+    <string name="btn_reset_sprite">Restore Default 3D Obake Face</string>
+    <string name="btn_battery">Keep Alive in Background (Battery)</string>
+    <string name="msg_restored_face">Restored default 3D face</string>
+    <string name="msg_custom_projected">Custom PNG projected onto 3D Obake</string>
+    <string name="msg_image_failed">Failed to load image</string>
+
+    <!-- Dialogs & Permissions -->
+    <string name="dialog_overlay_title">Allow Floating Overlay</string>
+    <string name="dialog_overlay_msg">Obake needs permission to display over other apps so your 3D companion can float on screen while you use your phone.</string>
+    <string name="dialog_open_settings">Open Settings</string>
+    <string name="dialog_cancel">Cancel</string>
+    <string name="msg_enable_overlay_settings">Please enable \'Display over other apps\' in Settings</string>
+    <string name="msg_battery_open_settings">Open App Info &gt; Battery &gt; Unrestricted</string>
+    <string name="msg_battery_already_exempt">Already exempted from battery restrictions</string>
+
+    <!-- Notification -->
+    <string name="notif_channel_name">Obake Overlay</string>
+    <string name="notif_title_hidden">Obake is hidden</string>
+    <string name="notif_title_active">Obake 3D is active on screen</string>
+    <string name="notif_text">Tap, double-tap, rub head, or dock to screen edge</string>
+    <string name="notif_action_show">Show</string>
+    <string name="notif_action_hide">Hide</string>
+    <string name="notif_action_center">Center</string>
+    <string name="notif_action_stop">Stop</string>
+</resources>
